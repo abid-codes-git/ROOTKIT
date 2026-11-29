@@ -7,9 +7,9 @@ A full-stack **Academic Room Booking System** built with plain JavaScript (`Node
 ## 1. Project Overview & Requirements Checklist
 
 ### Core Functional Requirements
-- [ ] **Room Types & Inventory:** Support `CLASSROOM`, `LAB`, and `SEMINAR_ROOM` with name, room number, capacity, building/floor, equipment/amenities, and active/maintenance status. *(Phase 2)*
-- [ ] **Student Booking Requests:** Browse rooms, inspect already-booked slots for a chosen date, submit booking requests (`title`, `purpose`, `booking_date`, `start_time`, `end_time`), view own requests (`PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`), and cancel own `PENDING` requests. *(Phase 2–3)*
-- [ ] **Staff & Admin Approval Workflow:** Filterable queue (status, room type, date), approve (`APPROVED`) or reject (`REJECTED`) with a required `rejection_reason`, plus room CRUD/toggle. *(Phase 2 & 4)*
+- [x] **Room Types & Inventory:** Support `CLASSROOM`, `LAB`, and `SEMINAR_ROOM` with name, room number, capacity, building/floor, equipment/amenities, and active/maintenance status. *(Phase 2)*
+- [ ] **Student Booking Requests:** Browse rooms, inspect already-booked slots for a chosen date, submit booking requests (`title`, `purpose`, `booking_date`, `start_time`, `end_time`), view own requests (`PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`), and cancel own `PENDING` requests. *(Phase 2 UI/availability ready; Phase 3 submission/cancellation)*
+- [ ] **Staff & Admin Approval Workflow:** Filterable queue (status, room type, date), approve (`APPROVED`) or reject (`REJECTED`) with a required `rejection_reason`, plus room CRUD/toggle *(Phase 2 room CRUD/toggle done; Phase 4 approval queue)*.
 - [ ] **Admin User Management:** View users and update roles (`STUDENT` / `STAFF` / `ADMIN`) and active status (`is_active`). *(Phase 1 foundation, Phase 5 UI/API)*
 - [ ] **Conflict & Race-Condition Safety:** Enforce `start_time < end_time`, reject past dates/times, prevent overlapping approved bookings (`RequestedStart < ExistingEnd AND RequestedEnd > ExistingStart`), and re-check overlaps inside a database transaction on approval while recording `reviewed_by`. *(Phase 3–4)*
 - [x] **Authentication & RBAC Foundation:** `bcrypt` password hashing, short-lived JWT access token (`15m`) + `HttpOnly` refresh token (`7d`), `authenticate` & `authorize` middlewares, inactive user rejection, and privilege-escalation-safe registration (`role = 'STUDENT'`). *(Phase 1)*
@@ -68,11 +68,16 @@ backend/
         │   ├── user.controller.js
         │   ├── user.routes.js
         │   └── user.service.js
-        ├── rooms/          (Phase 2)
+        ├── rooms/
+        │   ├── room.model.js
+        │   ├── room.controller.js
+        │   ├── room.routes.js
+        │   ├── room.service.js
+        │   └── room.validation.js
         └── bookings/       (Phase 3-4)
 ```
 
-### Planned Frontend Structure (`/frontend`)
+### Frontend Structure (`/frontend`)
 ```text
 frontend/
 ├── package.json
@@ -92,13 +97,16 @@ frontend/
     ├── components/
     │   ├── ProtectedRoute.jsx
     │   ├── StatusBadge.jsx
-    │   └── DashboardLayout.jsx
+    │   ├── DashboardLayout.jsx
+    │   ├── RoomFormModal.jsx
+    │   └── BookingRequestModal.jsx
     └── pages/
         ├── LoginPage.jsx
         ├── RegisterPage.jsx
         ├── OverviewPage.jsx
+        ├── RoomsPage.jsx
         ├── UnauthorizedPage.jsx
-        └── PlaceholderPage.jsx  (Replaced in Phases 2-5)
+        └── PlaceholderPage.jsx  (Replaced in Phases 3-5)
 ```
 
 ---
@@ -117,8 +125,19 @@ frontend/
 | `is_active` | `BOOLEAN` | `NOT NULL, DEFAULT true` | Inactive users blocked with `401` |
 | `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Managed timestamps |
 
-### `rooms` (Planned — Phase 2)
-- `id` (UUID PK), `name`, `room_number` (unique), `type` (`CLASSROOM` | `LAB` | `SEMINAR_ROOM`), `capacity` (int), `building`, `floor`, `amenities` (JSONB/array), `status` (`ACTIVE` | `MAINTENANCE`), timestamps.
+### `rooms` (Phase 2)
+| Column | Type | Constraints | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY` | Room identifier |
+| `name` | `VARCHAR(120)` | `NOT NULL` | Display name |
+| `room_number` | `VARCHAR(40)` | `NOT NULL, UNIQUE` | Unique room code (e.g., `CS-302`) |
+| `type` | `ENUM('CLASSROOM','LAB','SEMINAR_ROOM')` | `NOT NULL` | Room category |
+| `capacity` | `INTEGER` | `NOT NULL` | Seat count (`>= 1`) |
+| `building` | `VARCHAR(100)` | `NOT NULL` | Building name |
+| `floor` | `VARCHAR(40)` | `NOT NULL` | Floor label |
+| `amenities` | `JSONB` | `NOT NULL, DEFAULT []` | Equipment / amenities list |
+| `status` | `ENUM('ACTIVE','MAINTENANCE')` | `NOT NULL, DEFAULT 'ACTIVE'` | Availability status |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Managed timestamps |
 
 ### `bookings` (Planned — Phase 3–4)
 - `id` (UUID PK), `user_id` (FK -> `users.id`), `room_id` (FK -> `rooms.id`), `title`, `purpose`, `booking_date` (DATE), `start_time` (TIME), `end_time` (TIME), `status` (`PENDING` | `APPROVED` | `REJECTED` | `CANCELLED`), `rejection_reason` (TEXT, nullable), `reviewed_by` (FK -> `users.id`, nullable), `reviewed_at` (TIMESTAMPTZ, nullable), timestamps.
@@ -149,8 +168,13 @@ frontend/
 | `/api/auth/me` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | Returns fresh `req.user` |
 | `/api/users` | `GET` | Yes | `ADMIN` | Lists users (no `password_hash`) |
 | `/api/users/:id` | `PATCH` | Yes | `ADMIN` | *(Phase 5)* Role & `is_active` updates |
-| `/api/rooms` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | *(Phase 2)* Browse & filter rooms |
-| `/api/rooms` / `/:id` | `POST`/`PATCH`/`DELETE` | Yes | `STAFF`, `ADMIN` | *(Phase 2)* Manage rooms |
+| `/api/rooms` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | Browse & filter (`type`, `search`, `minCapacity`, `status`) |
+| `/api/rooms/:id` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | Get single room details |
+| `/api/rooms/:id/availability` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | Approved slots for `?date=YYYY-MM-DD` |
+| `/api/rooms` | `POST` | Yes | `STAFF`, `ADMIN` | Create room (`403` for `STUDENT`) |
+| `/api/rooms/:id` | `PATCH` | Yes | `STAFF`, `ADMIN` | Update room (`403` for `STUDENT`) |
+| `/api/rooms/:id/toggle-status` | `PATCH` | Yes | `STAFF`, `ADMIN` | Flip `ACTIVE` <-> `MAINTENANCE` |
+| `/api/rooms/:id` | `DELETE` | Yes | `STAFF`, `ADMIN` | Delete room (`403` for `STUDENT`) |
 | `/api/bookings` | `POST` | Yes | `STUDENT`, `STAFF`, `ADMIN` | *(Phase 3)* Create booking request |
 | `/api/bookings/my-requests` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | *(Phase 3)* Own requests only |
 | `/api/bookings/:id/cancel` | `PATCH` | Yes | Owner (`PENDING` only) | *(Phase 3)* Cancel own pending request |
@@ -193,7 +217,7 @@ VITE_API_URL=http://localhost:5000/api
 | Phase | Scope | Status | Test Results Summary |
 |---|---|---|---|
 | **Phase 1** | Setup, README, Auth, Users, RBAC, Login/Register, AuthContext, ProtectedRoute, DashboardLayout | `[x]` Complete | Backend `node --test`: 10/10 passed (`phase1.auth-rbac.test.js`); Frontend `vite build`: passed (`dist/` generated in 13.16s); Zero `.ts`/`.tsx` files verified |
-| **Phase 2** | `rooms` module (CRUD, filters, `STAFF`/`ADMIN` guard) & Browse Rooms / Modal UI | `[ ]` Pending | — |
+| **Phase 2** | `rooms` module (CRUD, filters, `STAFF`/`ADMIN` guard) & Browse Rooms / Modal UI | `[x]` Complete | Backend `node --test`: 18/18 total passed (`phase1.auth-rbac.test.js` + `phase2.rooms.test.js`); Frontend `vite build`: passed (5.27s); Zero `.ts`/`.tsx` files verified |
 | **Phase 3** | Student `bookings` engine, overlap validation, & My Bookings UI | `[ ]` Pending | — |
 | **Phase 4** | Staff/Admin Approval Queue, transactional overlap re-check, `reviewed_by`, & UI sync | `[ ]` Pending | — |
 | **Phase 5** | Admin user management, daily/weekly schedule view, security hardening, Render setup, E2E | `[ ]` Pending | — |
@@ -207,4 +231,11 @@ VITE_API_URL=http://localhost:5000/api
 - `GET /api/users` (`authorize('ADMIN')` middleware) -> Returns `403 Forbidden` for `STUDENT` and `STAFF`, `200 OK` for `ADMIN` with `password_hash` excluded
 - `POST /api/auth/logout` -> Clears `refreshToken` cookie (`200 OK`)
 - `frontend` production build (`vite build`) -> Built cleanly with zero TypeScript files (`.js`/`.jsx` only)
-- Note: Phase 1 API tests executed against an in-memory `User` model double because no local PostgreSQL server or Render `DATABASE_URL` is configured in this environment yet; live PostgreSQL connectivity (`sequelize.authenticate()` / `sync()`) will be verified once `DATABASE_URL` is provided in `backend/.env`.
+- Note: Phase 1 & Phase 2 API tests executed against in-memory Sequelize-compatible model doubles via an in-process Express test client because no local PostgreSQL server or Render `DATABASE_URL` is configured in this environment yet; live PostgreSQL connectivity (`sequelize.authenticate()` / `sync()`) will be verified once `DATABASE_URL` is provided in `backend/.env`.
+
+### Phase 2 Verification Log
+- `GET /api/rooms` -> Rejects unauthenticated (`401`); allows `STUDENT`, `STAFF`, `ADMIN` (`200`), accurately filters by `type`, `minCapacity`, `status`, and case-insensitive `search` across `name`, `room_number`, and `building`
+- `POST /api/rooms` -> Allows `STAFF` & `ADMIN` to create `CLASSROOM`, `LAB`, and `SEMINAR_ROOM` (`201`), normalizes `amenities`, enforces field validation (`400`) & unique `room_number` (`409`), blocks `STUDENT` (`403`)
+- `GET /api/rooms/:id` & `/api/rooms/:id/availability?date=YYYY-MM-DD` -> Validates date format (`400`), returns room & `bookedSlots` (`200`), returns `404` for missing room
+- `PATCH /api/rooms/:id`, `PATCH /api/rooms/:id/toggle-status`, `DELETE /api/rooms/:id` -> Allows `STAFF`/`ADMIN` updates, `ACTIVE` <-> `MAINTENANCE` toggle, and deletion (`200`); blocks `STUDENT` (`403`)
+- `frontend` production build (`vite build`) -> Built cleanly with `RoomsPage.jsx`, `RoomFormModal.jsx`, `BookingRequestModal.jsx`, and updated `OverviewPage.jsx` (`dist/` in 5.27s) with zero TypeScript files

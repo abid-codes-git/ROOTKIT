@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2,
@@ -7,18 +8,38 @@ import {
   ArrowRight,
   ShieldCheck,
 } from 'lucide-react';
+import api from '../api/axios';
 import DashboardLayout from '../components/DashboardLayout';
 import { useAuth } from '../context/AuthContext';
 import { RoleBadge } from '../components/StatusBadge';
 
 export default function OverviewPage() {
   const { user } = useAuth();
+  const [roomCount, setRoomCount] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    async function loadStats() {
+      try {
+        const res = await api.get('/rooms');
+        if (active) {
+          setRoomCount((res.data.data.rooms || []).length);
+        }
+      } catch (_err) {
+        if (active) setRoomCount(0);
+      }
+    }
+    loadStats();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const kpis = [
     {
       label: 'Total Rooms',
-      value: '—',
-      helper: 'Available in Phase 2',
+      value: roomCount === null ? '...' : String(roomCount),
+      helper: 'Classrooms, labs & seminar rooms',
       icon: Building2,
       color: 'text-indigo-600 bg-indigo-50',
     },
@@ -109,7 +130,7 @@ export default function OverviewPage() {
           })}
         </section>
 
-        {/* Phase 1 Status Card */}
+        {/* Phase Status Card */}
         <section className="bg-white border border-slate-200 rounded-xl shadow-xs p-6">
           <div className="flex items-start gap-3">
             <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-600 shrink-0">
@@ -117,15 +138,11 @@ export default function OverviewPage() {
             </div>
             <div>
               <h3 className="text-base font-semibold text-slate-900">
-                Phase 1 Authentication &amp; RBAC Active
+                Phase 2 Room Inventory &amp; Schedule Explorer Active
               </h3>
               <p className="text-sm text-slate-600 mt-1">
-                Your session uses a short-lived JWT access token in memory paired with an{' '}
-                <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-xs">
-                  HttpOnly
-                </code>{' '}
-                refresh cookie and role-based route protection. Upcoming phases will populate live
-                room inventory, booking requests, and approval metrics here.
+                Browse classrooms, labs, and seminar rooms with live filters, manage room status as
+                staff/admin, and inspect daily slot availability from the Rooms view.
               </p>
             </div>
           </div>

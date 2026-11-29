@@ -5,6 +5,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import OverviewPage from './pages/OverviewPage';
+import RoomsPage from './pages/RoomsPage';
 import PlaceholderPage from './pages/PlaceholderPage';
 
 export default function App() {
@@ -40,11 +41,7 @@ export default function App() {
             path="/rooms"
             element={
               <ProtectedRoute allowedRoles={['STUDENT', 'STAFF', 'ADMIN']}>
-                <PlaceholderPage
-                  title="Rooms & Schedule"
-                  phase="Phase 2"
-                  description="Browse classrooms, labs, and seminar rooms, filter by type and capacity, and submit booking requests."
-                />
+                <RoomsPage />
               </ProtectedRoute>
             }
           />

@@ -1,13 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { Op } = require('sequelize');
 
 const env = require('../src/config/env');
 const { createApp } = require('../src/app');
+const { createTestClient } = require('./helpers/testClient');
 
 function createInMemoryUserModel() {
   const store = [];
@@ -69,6 +69,7 @@ function createInMemoryUserModel() {
 test('Phase 1 Auth, Refresh, Inactive User & RBAC Suite', async (t) => {
   const userModel = createInMemoryUserModel();
   const app = createApp({ userModel });
+  const request = (_app) => createTestClient(app);
 
   let studentToken = '';
   let studentCookie = '';
