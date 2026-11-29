@@ -1,2 +1,210 @@
-"# ROOTKIT" 
-"# ROOTKIT" 
+# Academic Room Booking System
+
+A full-stack **Academic Room Booking System** built with plain JavaScript (`Node.js` + `Express` + `PostgreSQL`/`Sequelize` on the backend; `React` `.jsx` + `Vite` + `Tailwind CSS` on the frontend). Students can browse rooms and request schedules for classrooms, labs, and seminar rooms, while staff and admins review (approve/reject) requests and manage rooms and users.
+
+---
+
+## 1. Project Overview & Requirements Checklist
+
+### Core Functional Requirements
+- [ ] **Room Types & Inventory:** Support `CLASSROOM`, `LAB`, and `SEMINAR_ROOM` with name, room number, capacity, building/floor, equipment/amenities, and active/maintenance status. *(Phase 2)*
+- [ ] **Student Booking Requests:** Browse rooms, inspect already-booked slots for a chosen date, submit booking requests (`title`, `purpose`, `booking_date`, `start_time`, `end_time`), view own requests (`PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`), and cancel own `PENDING` requests. *(Phase 2–3)*
+- [ ] **Staff & Admin Approval Workflow:** Filterable queue (status, room type, date), approve (`APPROVED`) or reject (`REJECTED`) with a required `rejection_reason`, plus room CRUD/toggle. *(Phase 2 & 4)*
+- [ ] **Admin User Management:** View users and update roles (`STUDENT` / `STAFF` / `ADMIN`) and active status (`is_active`). *(Phase 1 foundation, Phase 5 UI/API)*
+- [ ] **Conflict & Race-Condition Safety:** Enforce `start_time < end_time`, reject past dates/times, prevent overlapping approved bookings (`RequestedStart < ExistingEnd AND RequestedEnd > ExistingStart`), and re-check overlaps inside a database transaction on approval while recording `reviewed_by`. *(Phase 3–4)*
+- [x] **Authentication & RBAC Foundation:** `bcrypt` password hashing, short-lived JWT access token (`15m`) + `HttpOnly` refresh token (`7d`), `authenticate` & `authorize` middlewares, inactive user rejection, and privilege-escalation-safe registration (`role = 'STUDENT'`). *(Phase 1)*
+
+### Non-Negotiable Stack Rules
+- **Frontend:** React (`.jsx` ONLY — zero TypeScript), Vite, Tailwind CSS, `react-router-dom`, `axios`, `lucide-react`, `react-hot-toast`.
+- **Backend:** Node.js + Express (`.js` ONLY — zero TypeScript), feature-based modular structure.
+- **Database:** PostgreSQL hosted on Render (`DATABASE_URL` with SSL in production) via Sequelize ORM (plain JS).
+
+---
+
+## 2. Architecture Summary & Folder Trees
+
+```text
++-------------------+       HTTPS / REST + Cookies       +-----------------------------+
+|  React Frontend   | <--------------------------------> |  Express API (Node.js .js)  |
+|  (Vite + JSX +    |   Authorization: Bearer <access>   |  - authMiddleware           |
+|   Tailwind CSS)   |   HttpOnly Refresh Cookie          |  - roleMiddleware           |
++-------------------+                                    |  - Feature Modules          |
+                                                         +--------------+--------------+
+                                                                        |
+                                                                 Sequelize ORM
+                                                                  (SSL in prod)
+                                                                        |
+                                                         +--------------v--------------+
+                                                         |   PostgreSQL (Render DB)    |
+                                                         +-----------------------------+
+```
+
+### Planned Backend Structure (`/backend`)
+```text
+backend/
+├── package.json
+├── .env.example
+└── src/
+    ├── app.js
+    ├── server.js
+    ├── config/
+    │   ├── database.js
+    │   └── env.js
+    ├── middlewares/
+    │   ├── authMiddleware.js
+    │   ├── roleMiddleware.js
+    │   └── errorMiddleware.js
+    ├── utils/
+    │   ├── ApiError.js
+    │   └── jwt.js
+    └── modules/
+        ├── auth/
+        │   ├── auth.controller.js
+        │   ├── auth.routes.js
+        │   ├── auth.service.js
+        │   └── auth.validation.js
+        ├── users/
+        │   ├── user.model.js
+        │   ├── user.controller.js
+        │   ├── user.routes.js
+        │   └── user.service.js
+        ├── rooms/          (Phase 2)
+        └── bookings/       (Phase 3-4)
+```
+
+### Planned Frontend Structure (`/frontend`)
+```text
+frontend/
+├── package.json
+├── .env.example
+├── index.html
+├── vite.config.js
+├── tailwind.config.js
+├── postcss.config.js
+└── src/
+    ├── main.jsx
+    ├── App.jsx
+    ├── index.css
+    ├── api/
+    │   └── axios.js
+    ├── context/
+    │   └── AuthContext.jsx
+    ├── components/
+    │   ├── ProtectedRoute.jsx
+    │   ├── StatusBadge.jsx
+    │   └── DashboardLayout.jsx
+    └── pages/
+        ├── LoginPage.jsx
+        ├── RegisterPage.jsx
+        ├── OverviewPage.jsx
+        ├── UnauthorizedPage.jsx
+        └── PlaceholderPage.jsx  (Replaced in Phases 2-5)
+```
+
+---
+
+## 3. PostgreSQL Database Schema & Relationships
+
+### `users` (Phase 1)
+| Column | Type | Constraints | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY, DEFAULT gen_random_uuid()` | User identifier |
+| `name` | `VARCHAR(120)` | `NOT NULL` | Full name |
+| `email` | `VARCHAR(160)` | `NOT NULL, UNIQUE` | Lowercased academic email |
+| `password_hash` | `VARCHAR(255)` | `NOT NULL` | `bcrypt` hash (never returned in API) |
+| `role` | `ENUM('STUDENT','STAFF','ADMIN')` | `NOT NULL, DEFAULT 'STUDENT'` | Public signup forced to `STUDENT` |
+| `student_or_staff_id` | `VARCHAR(60)` | `NOT NULL, UNIQUE` | University ID |
+| `is_active` | `BOOLEAN` | `NOT NULL, DEFAULT true` | Inactive users blocked with `401` |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Managed timestamps |
+
+### `rooms` (Planned — Phase 2)
+- `id` (UUID PK), `name`, `room_number` (unique), `type` (`CLASSROOM` | `LAB` | `SEMINAR_ROOM`), `capacity` (int), `building`, `floor`, `amenities` (JSONB/array), `status` (`ACTIVE` | `MAINTENANCE`), timestamps.
+
+### `bookings` (Planned — Phase 3–4)
+- `id` (UUID PK), `user_id` (FK -> `users.id`), `room_id` (FK -> `rooms.id`), `title`, `purpose`, `booking_date` (DATE), `start_time` (TIME), `end_time` (TIME), `status` (`PENDING` | `APPROVED` | `REJECTED` | `CANCELLED`), `rejection_reason` (TEXT, nullable), `reviewed_by` (FK -> `users.id`, nullable), `reviewed_at` (TIMESTAMPTZ, nullable), timestamps.
+
+### Relationships
+- `users (1) ---> (N) bookings` (via `user_id` as requester)
+- `users (1) ---> (N) bookings` (via `reviewed_by` as staff/admin reviewer)
+- `rooms (1) ---> (N) bookings` (via `room_id`)
+
+---
+
+## 4. Auth & RBAC Matrix
+
+### Token & Cookie Handling
+- **Access Token:** JWT signed with `JWT_ACCESS_SECRET` (`15m` expiry), sent in JSON response and stored in React memory (`AuthContext`), attached via `Authorization: Bearer <token>`.
+- **Refresh Token:** JWT signed with `JWT_REFRESH_SECRET` (`7d` expiry), stored in an `HttpOnly` cookie (`refreshToken`) with `SameSite=Lax` in development and `SameSite=None; Secure` when `COOKIE_SECURE=true` / cross-origin HTTPS production.
+- **Privilege Escalation Guard:** `POST /api/auth/register` always assigns `role = 'STUDENT'` regardless of request body.
+- **Fresh DB Check:** `authenticate` verifies the JWT, queries PostgreSQL for the user (`id`, `name`, `email`, `role`, `is_active`, `student_or_staff_id`), and rejects missing or `is_active === false` accounts with `401 Unauthorized`.
+
+### Endpoint Permissions Matrix
+| Endpoint | Method | Auth Required | Allowed Roles | Notes |
+|---|---|---|---|---|
+| `/api/health` | `GET` | No | Public | Service health check |
+| `/api/auth/register` | `POST` | No | Public | Forces `role = 'STUDENT'` |
+| `/api/auth/login` | `POST` | No | Public | Returns access token + sets refresh cookie |
+| `/api/auth/refresh` | `POST` | Cookie | Public (cookie) | Validates refresh cookie + active user |
+| `/api/auth/logout` | `POST` | No | Public | Clears refresh cookie |
+| `/api/auth/me` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | Returns fresh `req.user` |
+| `/api/users` | `GET` | Yes | `ADMIN` | Lists users (no `password_hash`) |
+| `/api/users/:id` | `PATCH` | Yes | `ADMIN` | *(Phase 5)* Role & `is_active` updates |
+| `/api/rooms` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | *(Phase 2)* Browse & filter rooms |
+| `/api/rooms` / `/:id` | `POST`/`PATCH`/`DELETE` | Yes | `STAFF`, `ADMIN` | *(Phase 2)* Manage rooms |
+| `/api/bookings` | `POST` | Yes | `STUDENT`, `STAFF`, `ADMIN` | *(Phase 3)* Create booking request |
+| `/api/bookings/my-requests` | `GET` | Yes | `STUDENT`, `STAFF`, `ADMIN` | *(Phase 3)* Own requests only |
+| `/api/bookings/:id/cancel` | `PATCH` | Yes | Owner (`PENDING` only) | *(Phase 3)* Cancel own pending request |
+| `/api/bookings` | `GET` | Yes | `STAFF`, `ADMIN` | *(Phase 4)* View all requests |
+| `/api/bookings/:id/review` | `PATCH` | Yes | `STAFF`, `ADMIN` | *(Phase 4)* Approve/Reject in transaction |
+
+---
+
+## 5. Environment Variables & Render Deployment Guide
+
+### Backend (`/backend/.env.example`)
+```env
+NODE_ENV=development
+PORT=5000
+DATABASE_URL=postgresql://user:password@localhost:5432/academic_room_booking
+DB_SSL=false
+JWT_ACCESS_SECRET=replace_with_long_random_access_secret
+JWT_REFRESH_SECRET=replace_with_long_random_refresh_secret
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+CLIENT_ORIGIN=http://localhost:5173
+COOKIE_SECURE=false
+COOKIE_SAME_SITE=lax
+```
+
+### Frontend (`/frontend/.env.example`)
+```env
+VITE_API_URL=http://localhost:5000/api
+```
+
+### Render Deployment Guide (Summary)
+1. **PostgreSQL:** Create a Render PostgreSQL instance and copy the Internal/External `DATABASE_URL`. Set `DB_SSL=true` in production.
+2. **Backend Web Service:** Root directory `backend`, Build command `npm install`, Start command `npm start`. Configure all backend env vars with `NODE_ENV=production`, `DB_SSL=true`, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none` (if frontend is on another domain), and `CLIENT_ORIGIN=https://<your-frontend>.onrender.com`.
+3. **Frontend Static Site:** Root directory `frontend`, Build command `npm install && npm run build`, Publish directory `dist`. Set `VITE_API_URL=https://<your-backend>.onrender.com/api` and add a rewrite rule `/* -> /index.html` for React Router.
+
+---
+
+## 6. Phase-by-Phase Progress & Test Results
+
+| Phase | Scope | Status | Test Results Summary |
+|---|---|---|---|
+| **Phase 1** | Setup, README, Auth, Users, RBAC, Login/Register, AuthContext, ProtectedRoute, DashboardLayout | `[x]` Complete | Backend `node --test`: 10/10 passed (`phase1.auth-rbac.test.js`); Frontend `vite build`: passed (`dist/` generated in 13.16s); Zero `.ts`/`.tsx` files verified |
+| **Phase 2** | `rooms` module (CRUD, filters, `STAFF`/`ADMIN` guard) & Browse Rooms / Modal UI | `[ ]` Pending | — |
+| **Phase 3** | Student `bookings` engine, overlap validation, & My Bookings UI | `[ ]` Pending | — |
+| **Phase 4** | Staff/Admin Approval Queue, transactional overlap re-check, `reviewed_by`, & UI sync | `[ ]` Pending | — |
+| **Phase 5** | Admin user management, daily/weekly schedule view, security hardening, Render setup, E2E | `[ ]` Pending | — |
+
+### Phase 1 Verification Log
+- `GET /api/health` -> `200 OK`
+- `POST /api/auth/register` -> Forces `role = 'STUDENT'` (ignores `role: 'ADMIN'`), hashes password with `bcrypt`, omits `password_hash`, sets `HttpOnly` `refreshToken` cookie, rejects duplicate email (`409`) & invalid payloads (`400`)
+- `POST /api/auth/login` -> Rejects bad password (`401`), issues access token & `HttpOnly` refresh cookie (`200`)
+- `POST /api/auth/refresh` -> Rejects missing/tampered cookies (`401`), rotates refresh cookie & issues access token (`200`)
+- `GET /api/auth/me` (`authenticate` middleware) -> Rejects missing, malformed, and expired tokens (`401`), rejects inactive users (`401`, `"Account is inactive or not found"`), attaches fresh user (`200`)
+- `GET /api/users` (`authorize('ADMIN')` middleware) -> Returns `403 Forbidden` for `STUDENT` and `STAFF`, `200 OK` for `ADMIN` with `password_hash` excluded
+- `POST /api/auth/logout` -> Clears `refreshToken` cookie (`200 OK`)
+- `frontend` production build (`vite build`) -> Built cleanly with zero TypeScript files (`.js`/`.jsx` only)
+- Note: Phase 1 API tests executed against an in-memory `User` model double because no local PostgreSQL server or Render `DATABASE_URL` is configured in this environment yet; live PostgreSQL connectivity (`sequelize.authenticate()` / `sync()`) will be verified once `DATABASE_URL` is provided in `backend/.env`.
